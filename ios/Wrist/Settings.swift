@@ -209,6 +209,7 @@ struct RemoteConfig: Decodable {
         if let p = remote.polls { base.polls = p }
         if let m = remote.dump_minutes { base.dump_minutes = m }
         if let v = remote.live_raw { base.live_raw = v }
+        if let v = remote.nav_watch { base.nav_watch = v }
         if let c = remote.crown_home { base.crown_home = c }
         if let e = remote.ecg_session { base.ecg_session = e }
         return base
@@ -225,6 +226,7 @@ struct RemoteConfig: Decodable {
         var polls: [Poll]?
         var dump_minutes: UInt32?
         var live_raw: Bool?
+        var nav_watch: Bool?
         /// Crown long-press action the app returns to after a test prompt (1 ECG, 2 SpO2, ... 8 Do Not Disturb).
         var crown_home: Int?
         var ecg_session: EcgSession?
