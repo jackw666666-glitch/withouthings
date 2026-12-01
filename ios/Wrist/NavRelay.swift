@@ -19,6 +19,7 @@ final class NavRelay {
 
     /// Next frame to send, or nil. Called once a second.
     func tick() {
+        guard RemoteConfig.load()?.nav_watch == true else { return }
         var out: CFTypeRef?
         guard SecItemCopyMatching(Self.query as CFDictionary, &out) == errSecSuccess, let data = out as? Data,
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

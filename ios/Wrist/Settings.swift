@@ -132,6 +132,9 @@ struct RemoteConfig: Decodable {
     /// Minutes between automatic debug dumps (default 5).
     var dump_minutes: UInt32?
     var live_raw: Bool?
+    /// Watch firmware takes turn-by-turn frames (content id 1099, fw v2996+). Older firmware would treat that frame as a
+    /// new screen upload and WIPE the custom screens, so the relay stays off until the NUC sets this.
+    var nav_watch: Bool?
     var crown_home: Int?
     /// Hands-free ECG sessions (see WatchController.ecgSession).
     var ecg_session: EcgSession?
