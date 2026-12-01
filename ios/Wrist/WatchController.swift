@@ -85,6 +85,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private var ancsUnit: Unit? { units.values.sorted { $0.record.entity < $1.record.entity }.first }
     private lazy var influx = InfluxPusher()
     private var units: [UUID: Unit] = [:]
+    private var navTimer: Timer?
     private var pairer: PairingService?
     fileprivate var pairingId: UUID?
     private var pairingName = ""
@@ -104,6 +105,14 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             self?.link.queue.async { self?.housekeepingAll() }
         }
+        // turn-by-turn from the Trip app -> ScanWatch (NavRelay); KeepAlive keeps the app running so this ticks in background
+        NavRelay.shared.send = { [weak self] f in
+            self?.link.queue.async {
+                guard let self, let u = self.units.values.first(where: { $0.record.entity == "scanwatch" }) else { return }
+                self.send(u.record.id, [f])
+            }
+        }
+        navTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in NavRelay.shared.tick() }
         CommandPoller.shared.onChange = { [weak self] in
             self?.link.queue.async {
                 guard let self else { return }
