@@ -450,6 +450,11 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
                 } else {
                     AppLog.log("experiment \(e.id) -> \(u.record.entity): \(hex)")
                     send(u.record.id, [bytes])
+                    // Custom-screen uploads (CUSTO_SCREEN_SET 338 = 0x0152): the watch writes each image to flash and
+                    // drops data that arrives faster than that; with 9 images a burst lost some (black screens 11/30).
+                    if bytes.count > 3 && bytes[bytes.startIndex + 1] == 0x01 && bytes[bytes.startIndex + 2] == 0x52 {
+                        Thread.sleep(forTimeInterval: 0.25)
+                    }
                 }
             } else { AppLog.log("experiment \(e.id): nothing to send"); }
             done.insert(e.id)
