@@ -117,6 +117,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
             self?.link.queue.async {
                 guard let self else { return }
                 LiveUplink.liveRaw = RemoteConfig.load()?.live_raw ?? false
+                LiveUplink.liveRawWatches = Set(RemoteConfig.load()?.live_raw_watches ?? [])
                 if let m = RemoteConfig.load()?.dump_minutes { for u in self.units.values { u.service.setDumpInterval(minutes: m) } }
                 for u in self.units.values { self.runExperiments(u) }
                 LiveUplink.flush()
@@ -271,6 +272,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
 
     private func housekeepingAll() {
         LiveUplink.liveRaw = RemoteConfig.load()?.live_raw ?? false
+        LiveUplink.liveRawWatches = Set(RemoteConfig.load()?.live_raw_watches ?? [])
         DispatchQueue.main.async { CommandPoller.shared.pollIfDue() }
         LiveUplink.flush()
         sendQueuedAlerts()

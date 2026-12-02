@@ -26,6 +26,8 @@ enum LiveUplink {
     /// whole BLE chunks, measurement wrist_dump, flushed the moment a dump frame completes -- the NUC rebuilds the
     /// .wpp stream from them instead of waiting for a phone pull.
     static var liveRaw = false
+    /// Only these watches' dumps (NUC config live_raw_watches, 0.8.37: the Steel HR's run raw, not the ScanWatch's ~20 MB/day).
+    static var liveRawWatches: Set<String> = []
 
     static func frame(_ src: String, _ direction: UInt8, _ bytes: Data) {
         queue.async {
@@ -42,7 +44,7 @@ enum LiveUplink {
                 remaining[key] = max(0, 5 + len - bytes.count)
             }
             if skipping[key] == true {
-                guard liveRaw, direction == 0, cmdOf[key] == 280 else { return }
+                guard liveRaw || liveRawWatches.contains(src), direction == 0, cmdOf[key] == 280 else { return }
                 let hex = bytes.map { String(format: "%02x", $0) }.joined()
                 add("wrist_dump,src=\(src) hex=\"\(hex)\"")
                 if (remaining[key] ?? 0) == 0 { fastUntil = Date().addingTimeInterval(20); flushNow() }
@@ -93,7 +95,7 @@ enum LiveUplink {
                     busy = false
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     if code == 204 || code == 400 || code == 422 { lines.removeFirst(min(batch.count, lines.count)) }
-                    if liveRaw, !lines.isEmpty { queue.asyncAfter(deadline: .now() + 1.5) { flushNow() } }   // keep the dump moving
+                    if liveRaw || !liveRawWatches.isEmpty, !lines.isEmpty { queue.asyncAfter(deadline: .now() + 1.5) { flushNow() } }   // keep the dump moving
                 }
             }.resume()
         }
