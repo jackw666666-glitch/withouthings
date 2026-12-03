@@ -28,6 +28,13 @@ enum LiveUplink {
         }
     }
 
+    /// A walk the app tracked by itself (0.8.39): one point at its end, true UTC.
+    static func walk(startedAt: Date, endedAt: Date, steps: Int) {
+        queue.async {
+            add("wrist_walk,watch=scanwatch start=\(Int(startedAt.timeIntervalSince1970))i,end=\(Int(endedAt.timeIntervalSince1970))i,steps=\(steps)i,minutes=\(Int(endedAt.timeIntervalSince(startedAt) / 60))i")
+        }
+    }
+
     static func log(_ message: String) {
         queue.async { add("wrist_live,src=app msg=\"\(escape(message))\"") }
     }

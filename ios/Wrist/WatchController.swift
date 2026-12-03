@@ -59,6 +59,9 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         var movingPolls = 0
         var stillPolls = 0
         var autoWalk = false
+        /// A walk tracked by the app alone (0.8.39): nothing is started or shown on the watch.
+        var walkSince: Date?
+        var walkStartSteps: UInt32 = 0
         var flashRunning = false
         var lastBurst = Date.distantPast
         var lastHrMs: Int64 = 0
@@ -771,7 +774,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         guard u.record.entity == "scanwatch", case .finished = u.service.progress() else { return }
         let now = Date()
         let snap = try? u.service.snapshot()
-        let recording = liveWorkout(snap?.activeWorkout) != nil && u.burstStartedAt == nil
+        let recording = (liveWorkout(snap?.activeWorkout) != nil && u.burstStartedAt == nil) || u.walkSince != nil
         KeepAlive.shared.setTracking(recording)
         // A walk outlives the app too.
         if !u.autoWalk, let running = liveWorkout(snap?.activeWorkout),
@@ -792,15 +795,18 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
             try? u.service.setFeature(id: 54, windowMinutes: -1); try? u.service.setFeature(id: 55, windowMinutes: -1)
             do { try u.service.stopWorkout(); AppLog.log("walk ended") } catch { AppLog.log("walk stop error: \(error)") }
             u.autoWalk = false
+        } else if let since = u.walkSince {
+            // Silent walk (Jack 12/03: "track it as a walk but I don't want to see anything on watch or be notified").
+            guard u.stillPolls >= 2 else { return }
+            let end = now.addingTimeInterval(-240)          // the two still polls are not part of the walk
+            let steps = Int(count) - Int(u.walkStartSteps), minutes = max(0, Int(end.timeIntervalSince(since) / 60))
+            LiveUplink.walk(startedAt: since, endedAt: end, steps: steps)
+            AppLog.log("walk ended: \(steps) steps, \(minutes) min")
+            u.walkSince = nil
         } else if u.movingPolls >= 2, liveWorkout(snap?.activeWorkout) == nil, u.burstStartedAt == nil {
-            do {
-                try u.service.startWorkout(activity: 1); u.autoWalk = true
-                // Raw PPG + accelerometer for the whole walk (the firmware only records 1 walk in 8 itself).
-                try? u.service.setFeature(id: 54, windowMinutes: 20); try? u.service.setFeature(id: 55, windowMinutes: 20)
-                UserDefaults.standard.set(now.timeIntervalSince1970, forKey: "autoWalkStart")
-                AppLog.log("walk started")
-            }
-            catch { AppLog.log("walk start error: \(error)") }
+            // No watch workout, no raw mode: the watch shows and does nothing. Backdated to the first moving poll.
+            u.walkSince = now.addingTimeInterval(-240); u.walkStartSteps = last >= 120 ? last - 120 : last
+            AppLog.log("walk started (silent)")
         }
     }
 
