@@ -66,6 +66,8 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         var stepsStillSince = Date()
         var ecgSessionRunning = false
         var rawCaptureOn: Bool?
+        var hrLiveSentAt = Date.distantPast
+        var hrLiveReplyAt = Date.distantPast
         init(record: WatchRecord, service: WatchService, raw: RawLog) {
             self.record = record; self.service = service; self.raw = raw
         }
@@ -118,6 +120,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
                 guard let self else { return }
                 LiveUplink.liveRaw = RemoteConfig.load()?.live_raw ?? false
                 LiveUplink.liveRawWatches = Set(RemoteConfig.load()?.live_raw_watches ?? [])
+                self.applyHrLive()
                 if let m = RemoteConfig.load()?.dump_minutes { for u in self.units.values { u.service.setDumpInterval(minutes: m) } }
                 for u in self.units.values { self.runExperiments(u) }
                 LiveUplink.flush()
@@ -273,6 +276,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private func housekeepingAll() {
         LiveUplink.liveRaw = RemoteConfig.load()?.live_raw ?? false
         LiveUplink.liveRawWatches = Set(RemoteConfig.load()?.live_raw_watches ?? [])
+        applyHrLive()
         DispatchQueue.main.async { CommandPoller.shared.pollIfDue() }
         LiveUplink.flush()
         sendQueuedAlerts()
@@ -286,10 +290,65 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         publish()
     }
 
+    // MARK: hr_live (X session): ScanWatch live heart-rate word, polled once a second
+
+    /// Raw frame: WPP 2411 value 0x74 (the `dimreport 4` request). The firmware answers one CMD_ERROR (0x100) frame
+    /// {u16 cmd = 0x7e74, i32 value}, all big-endian like every WPP object.
+    private static let hrLiveFrame = "01096b00050975000174"
+    private var hrLive = false
+
+    /// Read the NUC flag (config hr_live); log when it flips. On link.queue.
+    private func applyHrLive() {
+        let on = RemoteConfig.load()?.hr_live ?? false
+        guard on != hrLive else { return }
+        hrLive = on
+        AppLog.log("hr live: \(on ? "on" : "off")")
+        LiveUplink.hrLiveSession(on)
+        if on { for u in units.values { u.hrLiveSentAt = .distantPast; u.hrLiveReplyAt = .distantPast; hrLiveService(u) } }
+    }
+
+    /// Send the next poll when due: 1 s after the last reply, or again if a poll has gone unanswered for 5 s.
+    /// Called from every BLE event / housekeeping tick (the reply that wakes the app chains the next poll).
+    private func hrLiveService(_ u: Unit) {
+        guard hrLive, u.record.entity == "scanwatch", case .finished = u.service.progress(),
+              !u.service.firmwarePushBusy(), !u.flashRunning,
+              let frame = Data(hexString: Self.hrLiveFrame) else { return }
+        let now = Date()
+        let outstanding = u.hrLiveSentAt > u.hrLiveReplyAt
+        if outstanding ? now.timeIntervalSince(u.hrLiveSentAt) < 5 : now.timeIntervalSince(u.hrLiveReplyAt) < 1 { return }
+        if let why = rawCommandRefusal(watch: u.record.entity, frames: frame) {
+            AppLog.log("hr live REFUSED: \(why)")
+            u.hrLiveSentAt = now; u.hrLiveReplyAt = now
+            return
+        }
+        u.hrLiveSentAt = now
+        send(u.record.id, [frame])
+    }
+
+    /// Recognise the reply (frame 01 | cmd 0x0100 | len | object 0x0110 len 6 | 7e 74 | i32) in one BLE chunk.
+    private func hrLiveReply(_ u: Unit, _ bytes: Data) {
+        let b = [UInt8](bytes)
+        guard hrLive, u.record.entity == "scanwatch", b.count >= 15, b[0] == 1,
+              (UInt16(b[1]) << 8 | UInt16(b[2])) & 0x3FFF == 0x0100 else { return }
+        var i = 5
+        while i + 10 <= b.count {
+            if b[i] == 0x01, b[i + 1] == 0x10, b[i + 2] == 0x00, b[i + 3] == 0x06, b[i + 4] == 0x7e, b[i + 5] == 0x74 {
+                let v = UInt32(b[i + 6]) << 24 | UInt32(b[i + 7]) << 16 | UInt32(b[i + 8]) << 8 | UInt32(b[i + 9])
+                u.hrLiveReplyAt = Date()
+                LiveUplink.hrLive(live: Int(v & 0xff), stored: Int(v >> 8 & 0xff), displayable: Int(v >> 16 & 1),
+                                  mode: Int(v >> 17 & 3), age: Int(v >> 24 & 0xff))
+                link.queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.hrLiveService(u) }
+                return
+            }
+            i += 1
+        }
+    }
+
     /// Runs every 15 s while awake, and on every incoming frame in the background (iOS wakes us for BLE).
     private func housekeeping(_ u: Unit) {
         let now = Date()
         let s = u.service
+        hrLiveService(u)   // every call (also on each incoming frame in the background): the poll watchdog
         if now.timeIntervalSince(u.lastTick) >= 30 {
             u.lastTick = now
             do { try s.tick() } catch { AppLog.log("\(u.record.entity) tick error: \(error)") }
@@ -892,6 +951,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         applyLocalAlerts(u.service, u.record.entity)
         do { try u.service.onConnected() } catch { AppLog.log("\(u.record.entity) onConnected error: \(error)") }
         u.lastZoneOffset = nil
+        u.hrLiveSentAt = .distantPast; u.hrLiveReplyAt = .distantPast
         declareZone(u)
         try? u.service.pollBattery()
         publish()
@@ -904,6 +964,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         }
         guard let u = units[id] else { return }
         u.raw.fromWatch(bytes)
+        hrLiveReply(u, bytes)
         do { try u.service.onBytes(bytes: bytes, receivedAtMs: Int64(Date().timeIntervalSince1970 * 1000)) }
         catch { AppLog.log("\(u.record.entity) onBytes error: \(error)") }
         housekeeping(u)

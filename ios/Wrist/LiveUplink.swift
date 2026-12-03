@@ -14,7 +14,19 @@ enum LiveUplink {
     private static var busy = false
     /// Until then flush every ~1.5 s (an ECG the TV is drawing live), not every 10 s.
     static var fastUntil = Date.distantPast
+    /// True while hr_live is on: flush every ~0.5 s.
+    private static var hrLiveFast = false
+    static func hrLiveSession(_ on: Bool) { queue.async { hrLiveFast = on } }
     private static let bulk: Set<UInt16> = [280, 2386, 2424, 1286, 2344, 327]
+
+    /// hr_live reading (0.8.38): wrist_hr_live,watch=scanwatch live=,stored=,displayable=,mode=,age= (ints), stamped
+    /// with the true UTC receive time (not the local-as-UTC convention of the old series), flushed at once.
+    static func hrLive(live: Int, stored: Int, displayable: Int, mode: Int, age: Int) {
+        queue.async {
+            add("wrist_hr_live,watch=scanwatch live=\(live)i,stored=\(stored)i,displayable=\(displayable)i,mode=\(mode)i,age=\(age)i")
+            flushNow()
+        }
+    }
 
     static func log(_ message: String) {
         queue.async { add("wrist_live,src=app msg=\"\(escape(message))\"") }
@@ -75,7 +87,7 @@ enum LiveUplink {
     /// flush() body, on `queue` already.
     private static func flushNow() {
         do {
-            guard !busy, !lines.isEmpty, Date().timeIntervalSince(lastFlush) >= (Date() < fastUntil ? 1.5 : 10),
+            guard !busy, !lines.isEmpty, Date().timeIntervalSince(lastFlush) >= (hrLiveFast ? 0.5 : Date() < fastUntil ? 1.5 : 10),
                   let cfg = RemoteConfig.loadBase(),
                   var comps = URLComponents(string: cfg.influx_url + "/api/v2/write") else { return }
             comps.queryItems = [.init(name: "org", value: cfg.influx_org), .init(name: "bucket", value: cfg.influx_bucket),
@@ -95,7 +107,7 @@ enum LiveUplink {
                     busy = false
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     if code == 204 || code == 400 || code == 422 { lines.removeFirst(min(batch.count, lines.count)) }
-                    if liveRaw || !liveRawWatches.isEmpty, !lines.isEmpty { queue.asyncAfter(deadline: .now() + 1.5) { flushNow() } }   // keep the dump moving
+                    if liveRaw || !liveRawWatches.isEmpty || hrLiveFast, !lines.isEmpty { queue.asyncAfter(deadline: .now() + 1.5) { flushNow() } }   // keep the dump moving
                 }
             }.resume()
         }
