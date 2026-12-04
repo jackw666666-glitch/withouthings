@@ -299,14 +299,29 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     /// Raw frame: WPP 2411 value 0x74 (the `dimreport 4` request). The firmware answers one CMD_ERROR (0x100) frame
     /// {u16 cmd = 0x7e74, i32 value}, all big-endian like every WPP object.
     private static let hrLiveFrame = "01096b00050975000174"
+    /// Firmware v3028+ (NUC config hr_session): poll 0x78 instead = "X session mode on" + the same 0x74 answer. The watch
+    /// holds its continuous HR algo (no workout, nothing on screen) while polls keep coming and lets go 3 min after the
+    /// last one; 0x79 (sent once when hr_live turns off) lets go at once. NEVER on older firmware: there 0x78 = a stock
+    /// test screen.
+    private static let hrSessionFrame = "01096b00050975000178"
+    private static let hrSessionEndFrame = "01096b00050975000179"
     private var hrLive = false
+    private var hrSession = false
 
     /// Read the NUC flag (config hr_live); log when it flips. On link.queue.
     private func applyHrLive() {
-        let on = RemoteConfig.load()?.hr_live ?? false
+        let cfg = RemoteConfig.load()
+        let on = cfg?.hr_live ?? false
         guard on != hrLive else { return }
         hrLive = on
-        AppLog.log("hr live: \(on ? "on" : "off")")
+        let wasSession = hrSession
+        hrSession = on && (cfg?.hr_session ?? false)
+        AppLog.log("hr live: \(on ? "on" : "off")\(hrSession ? " (session mode)" : "")")
+        if !on, wasSession, let end = Data(hexString: Self.hrSessionEndFrame) {
+            for u in units.values where u.record.entity == "scanwatch" && rawCommandRefusal(watch: u.record.entity, frames: end) == nil {
+                send(u.record.id, [end])
+            }
+        }
         LiveUplink.hrLiveSession(on)
         if on { for u in units.values { u.hrLiveSentAt = .distantPast; u.hrLiveReplyAt = .distantPast; hrLiveService(u) } }
     }
@@ -316,7 +331,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private func hrLiveService(_ u: Unit) {
         guard hrLive, u.record.entity == "scanwatch", case .finished = u.service.progress(),
               !u.service.firmwarePushBusy(), !u.flashRunning,
-              let frame = Data(hexString: Self.hrLiveFrame) else { return }
+              let frame = Data(hexString: hrSession ? Self.hrSessionFrame : Self.hrLiveFrame) else { return }
         let now = Date()
         let outstanding = u.hrLiveSentAt > u.hrLiveReplyAt
         if outstanding ? now.timeIntervalSince(u.hrLiveSentAt) < 5 : now.timeIntervalSince(u.hrLiveReplyAt) < 1 { return }
