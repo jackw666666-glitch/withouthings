@@ -136,6 +136,8 @@ struct RemoteConfig: Decodable {
     var hr_live: Bool?
     /// hr_live uses the firmware's X session mode (v3028+ only, 0.8.41).
     var hr_session: Bool?
+    /// Session polls use the every-beat word 0x7b (firmware v3030+ only, 0.8.44).
+    var beats_word: Bool?
     /// Poll the ScanWatch temperature word once a minute (firmware v3026+, 0.8.40).
     var skin_poll: Bool?
     /// Stream the raw dumps of these watches only (entity names, e.g. ["steelhr"]); live_raw = every watch.
@@ -219,6 +221,7 @@ struct RemoteConfig: Decodable {
         if let v = remote.live_raw { base.live_raw = v }
         if let v = remote.hr_live { base.hr_live = v }
         if let v = remote.hr_session { base.hr_session = v }
+        if let v = remote.beats_word { base.beats_word = v }
         if let v = remote.skin_poll { base.skin_poll = v }
         if let v = remote.live_raw_watches { base.live_raw_watches = v }
         if let v = remote.nav_watch { base.nav_watch = v }
@@ -240,6 +243,7 @@ struct RemoteConfig: Decodable {
         var live_raw: Bool?
         var hr_live: Bool?
         var hr_session: Bool?
+        var beats_word: Bool?
         var skin_poll: Bool?
         var live_raw_watches: [String]?
         var nav_watch: Bool?

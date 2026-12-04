@@ -307,6 +307,10 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private static let hrSessionEndFrame = "01096b00050975000179"
     /// v3028 beat word 0x7a: the HR algo's latest beat-to-beat rate (IEEE float bits, bpm), polled with each session poll.
     private static let beatFrame = "01096b0005097500017a"
+    /// v3030 every-beat word 0x7b (NUC flag beats_word; NEVER on v3028 or older: there 0x7b = stock test screen):
+    /// latest beat time (25 Hz samples, 14 bits) | rr0 << 14 | rr1 << 20 | rr2 << 26 (6-bit intervals, newest first).
+    private static let beatsFrame = "01096b0005097500017b"
+    private var beatsWord = false
     private var hrLive = false
     private var hrSession = false
 
@@ -315,10 +319,12 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         let cfg = RemoteConfig.load()
         let on = cfg?.hr_live ?? false
         let session = on && (cfg?.hr_session ?? false)
-        guard on != hrLive || session != hrSession else { return }   // 0.8.43: a session flip alone also counts
+        let beats = session && (cfg?.beats_word ?? false)
+        guard on != hrLive || session != hrSession || beats != beatsWord else { return }   // 0.8.43: a session flip alone also counts
         hrLive = on
         let wasSession = hrSession
         hrSession = session
+        beatsWord = beats
         AppLog.log("hr live: \(on ? "on" : "off")\(hrSession ? " (session mode)" : "")")
         if !session, wasSession, let end = Data(hexString: Self.hrSessionEndFrame) {
             for u in units.values where u.record.entity == "scanwatch" && rawCommandRefusal(watch: u.record.entity, frames: end) == nil {
@@ -344,7 +350,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
             return
         }
         u.hrLiveSentAt = now
-        if hrSession, let beat = Data(hexString: Self.beatFrame) { send(u.record.id, [frame, beat]) } else { send(u.record.id, [frame]) }
+        if hrSession, let beat = Data(hexString: beatsWord ? Self.beatsFrame : Self.beatFrame) { send(u.record.id, [frame, beat]) } else { send(u.record.id, [frame]) }
     }
 
     /// Recognise the reply (frame 01 | cmd 0x0100 | len | object 0x0110 len 6 | 7e 74 | i32) in one BLE chunk.
@@ -354,6 +360,14 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
               (UInt16(b[1]) << 8 | UInt16(b[2])) & 0x3FFF == 0x0100 else { return }
         var i = 5
         while i + 10 <= b.count {
+            if beatsWord, b[i] == 0x01, b[i + 1] == 0x10, b[i + 2] == 0x00, b[i + 3] == 0x06, b[i + 4] == 0x7e, b[i + 5] == 0x7b {
+                let v = UInt32(b[i + 6]) << 24 | UInt32(b[i + 7]) << 16 | UInt32(b[i + 8]) << 8 | UInt32(b[i + 9])
+                if v != 0 {
+                    LiveUplink.beats(t: Int(v & 0x3fff), rr0: Int(v >> 14 & 63), rr1: Int(v >> 20 & 63), rr2: Int(v >> 26 & 63))
+                }
+                i += 10
+                continue
+            }
             if hrSession, b[i] == 0x01, b[i + 1] == 0x10, b[i + 2] == 0x00, b[i + 3] == 0x06, b[i + 4] == 0x7e, b[i + 5] == 0x7a {
                 let v = UInt32(b[i + 6]) << 24 | UInt32(b[i + 7]) << 16 | UInt32(b[i + 8]) << 8 | UInt32(b[i + 9])
                 let bpm = Float(bitPattern: v)

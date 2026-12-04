@@ -19,6 +19,12 @@ enum LiveUplink {
     static func hrLiveSession(_ on: Bool) { queue.async { hrLiveFast = on } }
     private static let bulk: Set<UInt16> = [280, 2386, 2424, 1286, 2344, 327]
 
+    /// Every-beat word (0.8.44, firmware v3030): wrist_beats t (latest beat, 25 Hz sample index mod 16384),
+    /// rr0..rr2 (intervals in 40 ms units ending at t, t - rr0, t - rr0 - rr1). One point a poll, true UTC.
+    static func beats(t: Int, rr0: Int, rr1: Int, rr2: Int) {
+        queue.async { add("wrist_beats,watch=scanwatch t=\(t)i,rr0=\(rr0)i,rr1=\(rr1)i,rr2=\(rr2)i") }
+    }
+
     /// Beat word (0.8.42, firmware v3028 session mode): latest beat-to-beat rate, one point a second, true UTC.
     static func beat(bpm: Double) {
         queue.async { add("wrist_beat,watch=scanwatch bpm=\(String(format: "%.3f", bpm))") }
