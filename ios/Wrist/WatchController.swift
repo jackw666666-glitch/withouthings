@@ -314,12 +314,13 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private func applyHrLive() {
         let cfg = RemoteConfig.load()
         let on = cfg?.hr_live ?? false
-        guard on != hrLive else { return }
+        let session = on && (cfg?.hr_session ?? false)
+        guard on != hrLive || session != hrSession else { return }   // 0.8.43: a session flip alone also counts
         hrLive = on
         let wasSession = hrSession
-        hrSession = on && (cfg?.hr_session ?? false)
+        hrSession = session
         AppLog.log("hr live: \(on ? "on" : "off")\(hrSession ? " (session mode)" : "")")
-        if !on, wasSession, let end = Data(hexString: Self.hrSessionEndFrame) {
+        if !session, wasSession, let end = Data(hexString: Self.hrSessionEndFrame) {
             for u in units.values where u.record.entity == "scanwatch" && rawCommandRefusal(watch: u.record.entity, frames: end) == nil {
                 send(u.record.id, [end])
             }
