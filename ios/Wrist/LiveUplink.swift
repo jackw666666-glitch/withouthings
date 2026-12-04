@@ -19,6 +19,11 @@ enum LiveUplink {
     static func hrLiveSession(_ on: Bool) { queue.async { hrLiveFast = on } }
     private static let bulk: Set<UInt16> = [280, 2386, 2424, 1286, 2344, 327]
 
+    /// Temperature word (0.8.40, firmware v3026+): one point a minute, true UTC.
+    static func skin(temp: Int, zcm: Int, still: Int, skin: Int, worn: Int) {
+        queue.async { add("wrist_skin,watch=scanwatch temp=\(temp)i,zcm=\(zcm)i,still=\(still)i,skin=\(skin)i,worn=\(worn)i") }
+    }
+
     /// hr_live reading (0.8.38): wrist_hr_live,watch=scanwatch live=,stored=,displayable=,mode=,age= (ints), stamped
     /// with the true UTC receive time (not the local-as-UTC convention of the old series), flushed at once.
     static func hrLive(live: Int, stored: Int, displayable: Int, mode: Int, age: Int) {

@@ -71,6 +71,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         var rawCaptureOn: Bool?
         var hrLiveSentAt = Date.distantPast
         var hrLiveReplyAt = Date.distantPast
+        var skinSentAt = Date.distantPast
         init(record: WatchRecord, service: WatchService, raw: RawLog) {
             self.record = record; self.service = service; self.raw = raw
         }
@@ -347,11 +348,45 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         }
     }
 
+    // MARK: skin_poll (0.8.40): ScanWatch temperature word once a minute (firmware v3026+ report 0x75)
+
+    /// WPP 2411 value 0x75. Reply {u16 0x7e75, i32}: temperature (u16, firmware units) | movement count last minute
+    /// << 16 | (still minutes (6 bits) | on skin << 6 | worn << 7) << 24.
+    private static let skinFrame = "01096b00050975000175"
+
+    private func skinService(_ u: Unit) {
+        guard u.record.entity == "scanwatch", RemoteConfig.load()?.skin_poll ?? false,
+              case .finished = u.service.progress(), !u.service.firmwarePushBusy(), !u.flashRunning,
+              let frame = Data(hexString: Self.skinFrame) else { return }
+        let now = Date()
+        guard now.timeIntervalSince(u.skinSentAt) >= 60 else { return }
+        u.skinSentAt = now
+        if rawCommandRefusal(watch: u.record.entity, frames: frame) != nil { return }
+        send(u.record.id, [frame])
+    }
+
+    private func skinReply(_ u: Unit, _ bytes: Data) {
+        let b = [UInt8](bytes)
+        guard u.record.entity == "scanwatch", b.count >= 15, b[0] == 1,
+              (UInt16(b[1]) << 8 | UInt16(b[2])) & 0x3FFF == 0x0100 else { return }
+        var i = 5
+        while i + 10 <= b.count {
+            if b[i] == 0x01, b[i + 1] == 0x10, b[i + 2] == 0x00, b[i + 3] == 0x06, b[i + 4] == 0x7e, b[i + 5] == 0x75 {
+                let v = UInt32(b[i + 6]) << 24 | UInt32(b[i + 7]) << 16 | UInt32(b[i + 8]) << 8 | UInt32(b[i + 9])
+                LiveUplink.skin(temp: Int(v & 0xffff), zcm: Int(v >> 16 & 0xff), still: Int(v >> 24 & 0x3f),
+                                skin: Int(v >> 30 & 1), worn: Int(v >> 31 & 1))
+                return
+            }
+            i += 1
+        }
+    }
+
     /// Runs every 15 s while awake, and on every incoming frame in the background (iOS wakes us for BLE).
     private func housekeeping(_ u: Unit) {
         let now = Date()
         let s = u.service
         hrLiveService(u)   // every call (also on each incoming frame in the background): the poll watchdog
+        skinService(u)
         if now.timeIntervalSince(u.lastTick) >= 30 {
             u.lastTick = now
             do { try s.tick() } catch { AppLog.log("\(u.record.entity) tick error: \(error)") }
@@ -971,6 +1006,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         guard let u = units[id] else { return }
         u.raw.fromWatch(bytes)
         hrLiveReply(u, bytes)
+        skinReply(u, bytes)
         do { try u.service.onBytes(bytes: bytes, receivedAtMs: Int64(Date().timeIntervalSince1970 * 1000)) }
         catch { AppLog.log("\(u.record.entity) onBytes error: \(error)") }
         housekeeping(u)

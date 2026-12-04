@@ -134,6 +134,8 @@ struct RemoteConfig: Decodable {
     var live_raw: Bool?
     /// X session: poll the ScanWatch's live heart-rate word once a second (NUC config hr_live, 0.8.38).
     var hr_live: Bool?
+    /// Poll the ScanWatch temperature word once a minute (firmware v3026+, 0.8.40).
+    var skin_poll: Bool?
     /// Stream the raw dumps of these watches only (entity names, e.g. ["steelhr"]); live_raw = every watch.
     var live_raw_watches: [String]?
     /// Watch firmware takes turn-by-turn frames (content id 1099, fw v2996+). Older firmware would treat that frame as a
@@ -214,6 +216,7 @@ struct RemoteConfig: Decodable {
         if let m = remote.dump_minutes { base.dump_minutes = m }
         if let v = remote.live_raw { base.live_raw = v }
         if let v = remote.hr_live { base.hr_live = v }
+        if let v = remote.skin_poll { base.skin_poll = v }
         if let v = remote.live_raw_watches { base.live_raw_watches = v }
         if let v = remote.nav_watch { base.nav_watch = v }
         if let c = remote.crown_home { base.crown_home = c }
@@ -233,6 +236,7 @@ struct RemoteConfig: Decodable {
         var dump_minutes: UInt32?
         var live_raw: Bool?
         var hr_live: Bool?
+        var skin_poll: Bool?
         var live_raw_watches: [String]?
         var nav_watch: Bool?
         /// Crown long-press action the app returns to after a test prompt (1 ECG, 2 SpO2, ... 8 Do Not Disturb).
