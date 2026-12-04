@@ -19,6 +19,11 @@ enum LiveUplink {
     static func hrLiveSession(_ on: Bool) { queue.async { hrLiveFast = on } }
     private static let bulk: Set<UInt16> = [280, 2386, 2424, 1286, 2344, 327]
 
+    /// Beat word (0.8.42, firmware v3028 session mode): latest beat-to-beat rate, one point a second, true UTC.
+    static func beat(bpm: Double) {
+        queue.async { add("wrist_beat,watch=scanwatch bpm=\(String(format: "%.3f", bpm))") }
+    }
+
     /// Temperature word (0.8.40, firmware v3026+): one point a minute, true UTC.
     static func skin(temp: Int, zcm: Int, still: Int, skin: Int, worn: Int) {
         queue.async { add("wrist_skin,watch=scanwatch temp=\(temp)i,zcm=\(zcm)i,still=\(still)i,skin=\(skin)i,worn=\(worn)i") }
