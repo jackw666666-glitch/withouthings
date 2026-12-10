@@ -8,6 +8,7 @@ struct WristApp: App {
     init() {
         WatchController.shared.registerBackgroundRefresh()
         KeepAlive.shared.start()
+        KeepAlive.shared.holdSession()
         CommandPoller.shared.start()
     }
 
@@ -18,6 +19,7 @@ struct WristApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: phase) { _, now in
+            if now == .active { KeepAlive.shared.holdSession() }
             if now == .background { watch.scheduleBackgroundRefresh() }
         }
     }

@@ -21,12 +21,25 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
     }
 
     private var running = true
+    /// iOS 17 background activity session (0.8.47): while held, the app may restart location updates from the
+    /// background. Without it, a keep-alive stopped by sleep mode never really came back (12/10 night: logged "on",
+    /// but iOS kept the app suspended). It can only be created while the app is in front, so it is taken at every launch
+    /// and every time the app is opened, and simply held.
+    private var session: CLBackgroundActivitySession?
+    private var awaitingFix = false
+    func holdSession() {
+        DispatchQueue.main.async {
+            guard self.session == nil else { return }
+            self.session = CLBackgroundActivitySession()
+            AppLog.log("keep-alive: background activity session held")
+        }
+    }
     /// Sleep mode (0.8.45): stop the location session so iOS can suspend the app, or start it again. Any thread.
     func setRunning(_ on: Bool) {
         DispatchQueue.main.async {
             guard on != self.running else { return }
             self.running = on
-            if on { self.manager.startUpdatingLocation() } else { self.manager.stopUpdatingLocation() }
+            if on { self.awaitingFix = true; self.manager.startUpdatingLocation() } else { self.manager.stopUpdatingLocation() }
             AppLog.log("keep-alive: \(on ? "on" : "off (sleep mode)")")
         }
     }
@@ -54,6 +67,7 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if awaitingFix { awaitingFix = false; AppLog.log("keep-alive: fixes flowing again (session \(session == nil ? "missing" : "held"))") }
         guard tracking else { return }
         locations.forEach { onFix?($0) }
     }
