@@ -20,6 +20,17 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private var running = true
+    /// Sleep mode (0.8.45): stop the location session so iOS can suspend the app, or start it again. Any thread.
+    func setRunning(_ on: Bool) {
+        DispatchQueue.main.async {
+            guard on != self.running else { return }
+            self.running = on
+            if on { self.manager.startUpdatingLocation() } else { self.manager.stopUpdatingLocation() }
+            AppLog.log("keep-alive: \(on ? "on" : "off (sleep mode)")")
+        }
+    }
+
     func start() {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
@@ -37,7 +48,7 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         AppLog.log("keep-alive: location permission \(manager.authorizationStatus.rawValue)")
-        if manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse {
+        if running, manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse {
             manager.startUpdatingLocation()
         }
     }

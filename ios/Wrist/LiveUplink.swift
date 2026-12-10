@@ -12,6 +12,9 @@ enum LiveUplink {
     private static var skipping: [String: Bool] = [:]
     private static var lastFlush = Date.distantPast
     private static var busy = false
+    /// Sleep mode (0.8.45): while nothing is live, upload at most this often (0 = the usual 10 s).
+    private static var batchSeconds = 0.0
+    static func batch(seconds: Double) { queue.async { batchSeconds = seconds } }
     /// Until then flush every ~1.5 s (an ECG the TV is drawing live), not every 10 s.
     static var fastUntil = Date.distantPast
     /// True while hr_live is on: flush every ~0.5 s.
@@ -110,7 +113,7 @@ enum LiveUplink {
     /// flush() body, on `queue` already.
     private static func flushNow() {
         do {
-            guard !busy, !lines.isEmpty, Date().timeIntervalSince(lastFlush) >= (hrLiveFast ? 0.5 : Date() < fastUntil ? 1.5 : 10),
+            guard !busy, !lines.isEmpty, Date().timeIntervalSince(lastFlush) >= (hrLiveFast ? 0.5 : Date() < fastUntil ? 1.5 : max(10, batchSeconds)),
                   let cfg = RemoteConfig.loadBase(),
                   var comps = URLComponents(string: cfg.influx_url + "/api/v2/write") else { return }
             comps.queryItems = [.init(name: "org", value: cfg.influx_org), .init(name: "bucket", value: cfg.influx_bucket),

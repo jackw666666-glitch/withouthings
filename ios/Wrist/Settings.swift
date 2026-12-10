@@ -139,6 +139,11 @@ struct RemoteConfig: Decodable {
     /// Session polls use the every-beat word 0x7b (firmware v3030+ only, 0.8.44).
     var beats_word: Bool?
     /// Poll the ScanWatch temperature word once a minute (firmware v3026+, 0.8.40).
+    /// Sleep mode (0.8.45): no all-day keep-alive. iOS suspends the app and the watches wake it over Bluetooth;
+    /// it stays awake only for an X session, a workout, a walk, an ECG or a firmware push.
+    var sleep_mode: Bool?
+    /// Sleep mode: seconds between uploads of the live log while nothing is live (default 900).
+    var upload_seconds: Int?
     var skin_poll: Bool?
     /// Stream the raw dumps of these watches only (entity names, e.g. ["steelhr"]); live_raw = every watch.
     var live_raw_watches: [String]?
@@ -223,6 +228,8 @@ struct RemoteConfig: Decodable {
         if let v = remote.hr_session { base.hr_session = v }
         if let v = remote.beats_word { base.beats_word = v }
         if let v = remote.skin_poll { base.skin_poll = v }
+        if let v = remote.sleep_mode { base.sleep_mode = v }
+        if let v = remote.upload_seconds { base.upload_seconds = v }
         if let v = remote.live_raw_watches { base.live_raw_watches = v }
         if let v = remote.nav_watch { base.nav_watch = v }
         if let c = remote.crown_home { base.crown_home = c }
@@ -245,6 +252,8 @@ struct RemoteConfig: Decodable {
         var hr_session: Bool?
         var beats_word: Bool?
         var skin_poll: Bool?
+        var sleep_mode: Bool?
+        var upload_seconds: Int?
         var live_raw_watches: [String]?
         var nav_watch: Bool?
         /// Crown long-press action the app returns to after a test prompt (1 ECG, 2 SpO2, ... 8 Do Not Disturb).

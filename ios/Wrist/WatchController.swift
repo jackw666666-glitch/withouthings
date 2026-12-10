@@ -59,6 +59,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         var movingPolls = 0
         var stillPolls = 0
         var autoWalk = false
+        var lastBytesAt = Date.distantPast
         /// A walk tracked by the app alone (0.8.39): nothing is started or shown on the watch.
         var walkSince: Date?
         var walkStartSteps: UInt32 = 0
@@ -277,7 +278,43 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         }
     }
 
+    // MARK: sleep mode (0.8.45)
+
+    private var lastAll = Date.distantPast
+    private var sleeping = false
+    private var bgTask = UIBackgroundTaskIdentifier.invalid
+
+    /// NUC flag sleep_mode: drop the all-day keep-alive unless something live is going on, and batch the uploads.
+    private func applySleepMode() {
+        let cfg = RemoteConfig.load()
+        let sleep = cfg?.sleep_mode ?? false
+        let live = cfg?.hr_live == true || cfg?.live_raw == true || cfg?.hr_session == true || units.values.contains { u in
+            u.walkSince != nil || u.autoWalk || u.burstStartedAt != nil || u.ecgSessionRunning || u.flashRunning
+                || u.service.firmwarePushBusy() || liveWorkout((try? u.service.snapshot())?.activeWorkout) != nil
+        }
+        let asleep = sleep && !live
+        if asleep != sleeping { AppLog.log("sleep mode: \(asleep ? "asleep between watch wakes" : sleep ? "awake (something live)" : "off")") }
+        sleeping = asleep
+        KeepAlive.shared.setRunning(!asleep)
+        LiveUplink.batch(seconds: asleep ? Double(cfg?.upload_seconds ?? 900) : 0)
+        guard asleep else { return }
+        // A watch woke us: hold the wake ~25 s so the command poll and the uploads finish.
+        DispatchQueue.main.async {
+            guard self.bgTask == .invalid else { return }
+            self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "wrist.wake") { self.endWake() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { self.endWake() }
+        }
+    }
+
+    private func endWake() {
+        guard bgTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(bgTask)
+        bgTask = .invalid
+    }
+
     private func housekeepingAll() {
+        lastAll = Date()
+        applySleepMode()
         LiveUplink.liveRaw = RemoteConfig.load()?.live_raw ?? false
         LiveUplink.liveRawWatches = Set(RemoteConfig.load()?.live_raw_watches ?? [])
         applyHrLive()
@@ -1048,7 +1085,14 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         skinReply(u, bytes)
         do { try u.service.onBytes(bytes: bytes, receivedAtMs: Int64(Date().timeIntervalSince1970 * 1000)) }
         catch { AppLog.log("\(u.record.entity) onBytes error: \(error)") }
+        let now = Date()
+        if now.timeIntervalSince(u.lastBytesAt) >= 60, u.lastBytesAt != .distantPast {
+            AppLog.log("\(u.record.entity) spoke after \(Int(now.timeIntervalSince(u.lastBytesAt))) s quiet")
+        }
+        u.lastBytesAt = now
         housekeeping(u)
+        // Sleep mode: the timers are stopped while suspended, so a watch wake also runs the shared round.
+        if sleeping, now.timeIntervalSince(lastAll) >= 10 { housekeepingAll() }
     }
 
     func linkDisconnected(_ id: UUID) {
