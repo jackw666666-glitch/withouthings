@@ -283,6 +283,11 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private var lastAll = Date.distantPast
     private var sleeping = false
     private var bgTask = UIBackgroundTaskIdentifier.invalid
+    private var charging: Bool {
+        if !UIDevice.current.isBatteryMonitoringEnabled { UIDevice.current.isBatteryMonitoringEnabled = true }
+        let state = UIDevice.current.batteryState
+        return state == .charging || state == .full
+    }
 
     /// NUC flag sleep_mode: drop the all-day keep-alive unless something live is going on, and batch the uploads.
     private func applySleepMode() {
@@ -292,8 +297,9 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
             u.walkSince != nil || u.autoWalk || u.burstStartedAt != nil || u.ecgSessionRunning || u.flashRunning
                 || u.service.firmwarePushBusy() || liveWorkout((try? u.service.snapshot())?.activeWorkout) != nil
         }
-        let asleep = sleep && !live
-        if asleep != sleeping { AppLog.log("sleep mode: \(asleep ? "asleep between watch wakes" : sleep ? "awake (something live)" : "off")") }
+        // On the charger there is no battery to save: stay awake (nights keep their minute-by-minute data).
+        let asleep = sleep && !live && !charging
+        if asleep != sleeping { AppLog.log("sleep mode: \(asleep ? "asleep between watch wakes" : sleep ? "awake (live or charging)" : "off")") }
         sleeping = asleep
         KeepAlive.shared.setRunning(!asleep)
         LiveUplink.batch(seconds: asleep ? Double(cfg?.upload_seconds ?? 900) : 0)
