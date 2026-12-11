@@ -28,7 +28,7 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
     /// and every time the app is opened, and simply held.
     private var session: CLBackgroundActivitySession?
     private var awaitingFix = false
-    /// 0.8.48: the session (and the blue arrow it puts in the Dynamic Island) is only wanted while a watch is worn.
+    /// The session (and the blue arrow it puts in the Dynamic Island) is only wanted while something live runs (0.8.49).
     private var sessionWanted = true
     func holdSession() {
         DispatchQueue.main.async {
@@ -43,12 +43,12 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
             guard on != self.sessionWanted else { return }
             self.sessionWanted = on
             if on {
-                AppLog.log("keep-alive: watch worn, taking the background activity session")
+                AppLog.log("keep-alive: something live, taking the background activity session")
                 self.holdSession()
             } else {
                 self.session?.invalidate()
                 self.session = nil
-                AppLog.log("keep-alive: no watch worn, background activity session released")
+                AppLog.log("keep-alive: nothing live, background activity session released")
             }
         }
     }
@@ -106,11 +106,13 @@ final class CommandPoller {
 
     /// Also called from BLE-driven housekeeping: in the background iOS stops the timer but keeps waking us for the watch.
     func pollIfDue() {
-        if Date().timeIntervalSince(lastPoll) >= 3 { poll() }
+        if Date().timeIntervalSince(lastPoll) >= minGap { poll() }
     }
+    /// Seconds between fetches: 3 normally, 60 while sleep mode is asleep (0.8.49). Main thread.
+    var minGap: TimeInterval = 3
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.pollIfDue() }
         poll()
     }
 

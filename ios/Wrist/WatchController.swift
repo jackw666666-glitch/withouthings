@@ -283,11 +283,6 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private var lastAll = Date.distantPast
     private var sleeping = false
     private var bgTask = UIBackgroundTaskIdentifier.invalid
-    private var charging: Bool {
-        if !UIDevice.current.isBatteryMonitoringEnabled { UIDevice.current.isBatteryMonitoringEnabled = true }
-        let state = UIDevice.current.batteryState
-        return state == .charging || state == .full
-    }
 
     /// NUC flag sleep_mode: drop the all-day keep-alive unless something live is going on, and batch the uploads.
     private func applySleepMode() {
@@ -297,26 +292,40 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
             u.walkSince != nil || u.autoWalk || u.burstStartedAt != nil || u.ecgSessionRunning || u.flashRunning
                 || u.service.firmwarePushBusy() || liveWorkout((try? u.service.snapshot())?.activeWorkout) != nil
         }
-        // On the charger there is no battery to save: stay awake (nights keep their minute-by-minute data).
-        // 0.8.48: the background activity session only while a watch is on the wrist (heart rate in the last 45 min).
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let worn = units.values.contains { u in
-            guard let hr = (try? u.service.snapshot())?.latestHr else { return false }
-            return nowMs - hr.atMs < 45 * 60_000
-        }
-        KeepAlive.shared.setSessionWanted(worn || live)
-        let asleep = sleep && !live && !charging
-        if asleep != sleeping { AppLog.log("sleep mode: \(asleep ? "asleep between watch wakes" : sleep ? "awake (live or charging)" : "off")") }
+        // 0.8.49: the background activity session (blue arrow) only while something live runs: an X session, a workout,
+        // a walk or run, an ECG, a firmware push. Not while a watch is merely worn, and no "awake on the charger" rule
+        // (the watches are never worn at night).
+        KeepAlive.shared.setSessionWanted(!sleep || live)
+        let asleep = sleep && !live
+        if asleep != sleeping { AppLog.log("sleep mode: \(asleep ? "asleep, one sync round per \(cfg?.upload_seconds ?? 900) s" : sleep ? "awake (something live)" : "off")") }
         sleeping = asleep
+        roundEvery = Double(cfg?.upload_seconds ?? 900)
         KeepAlive.shared.setRunning(!asleep)
-        LiveUplink.batch(seconds: asleep ? Double(cfg?.upload_seconds ?? 900) : 0)
-        guard asleep else { return }
-        // A watch woke us: hold the wake ~25 s so the command poll and the uploads finish.
-        DispatchQueue.main.async {
-            guard self.bgTask == .invalid else { return }
-            self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "wrist.wake") { self.endWake() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { self.endWake() }
+        LiveUplink.batch(seconds: asleep ? roundEvery : 0)
+        DispatchQueue.main.async { CommandPoller.shared.minGap = asleep ? 60 : 3 }
+    }
+
+    /// 0.8.49: asleep, the app must not keep the conversation going: every question it asks the watch brings an answer,
+    /// every answer is a new Bluetooth wake, and on 12/10 that loop kept "sleep mode" running 23 h of 24. So it asks
+    /// only in a short sync round (20 s, at most one per upload_seconds) and says nothing in between; frames the watch
+    /// sends by itself are still read and stored.
+    private var roundEvery = 900.0
+    private var lastRound = Date.distantPast
+    private var roundUntil = Date.distantPast
+    /// True when housekeeping may talk to the watches. Starts a round when one is due. On link.queue.
+    private func mayTalk(_ now: Date) -> Bool {
+        guard sleeping else { return true }
+        if now.timeIntervalSince(lastRound) >= roundEvery {
+            lastRound = now
+            roundUntil = now.addingTimeInterval(20)
+            AppLog.log("sync round")
+            DispatchQueue.main.async {
+                guard self.bgTask == .invalid else { return }
+                self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "wrist.round") { self.endWake() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 25) { self.endWake() }
+            }
         }
+        return now < roundUntil
     }
 
     private func endWake() {
@@ -336,7 +345,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         sendQueuedAlerts()
         for unit in units.values { housekeeping(unit) }
         let now = Date()
-        if now.timeIntervalSince(lastPush) >= 300, !units.isEmpty {
+        if now.timeIntervalSince(lastPush) >= (sleeping ? roundEvery : 300), !units.isEmpty {
             lastPush = now
             let list = units.values.map { (service: $0.service, entity: $0.record.entity) }
             influx.push(list) { text in AppLog.log(text); self.ui { self.influxText = text } }
@@ -474,6 +483,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
     private func housekeeping(_ u: Unit) {
         let now = Date()
         let s = u.service
+        guard mayTalk(now) else { return }
         hrLiveService(u)   // every call (also on each incoming frame in the background): the poll watchdog
         skinService(u)
         if now.timeIntervalSince(u.lastTick) >= 30 {
@@ -1105,7 +1115,7 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
         u.lastBytesAt = now
         housekeeping(u)
         // Sleep mode: the timers are stopped while suspended, so a watch wake also runs the shared round.
-        if sleeping, now.timeIntervalSince(lastAll) >= 10 { housekeepingAll() }
+        if sleeping, now.timeIntervalSince(lastAll) >= 30 { housekeepingAll() }
     }
 
     func linkDisconnected(_ id: UUID) {
