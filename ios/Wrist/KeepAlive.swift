@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import UIKit
 
 /// Keeps Wrist running in the background: iOS doesn't suspend an app that is receiving location
 /// updates. Coarse accuracy (cell / Wi-Fi) normally; real GPS only while a workout records a route.
@@ -27,11 +28,28 @@ final class KeepAlive: NSObject, CLLocationManagerDelegate {
     /// and every time the app is opened, and simply held.
     private var session: CLBackgroundActivitySession?
     private var awaitingFix = false
+    /// 0.8.48: the session (and the blue arrow it puts in the Dynamic Island) is only wanted while a watch is worn.
+    private var sessionWanted = true
     func holdSession() {
         DispatchQueue.main.async {
-            guard self.session == nil else { return }
+            guard self.sessionWanted, self.session == nil else { return }
             self.session = CLBackgroundActivitySession()
-            AppLog.log("keep-alive: background activity session held")
+            AppLog.log("keep-alive: background activity session held (app \(UIApplication.shared.applicationState == .active ? "in front" : "in background"))")
+        }
+    }
+    /// Called from sleep mode with "is a watch on the wrist (or something live running)". Any thread.
+    func setSessionWanted(_ on: Bool) {
+        DispatchQueue.main.async {
+            guard on != self.sessionWanted else { return }
+            self.sessionWanted = on
+            if on {
+                AppLog.log("keep-alive: watch worn, taking the background activity session")
+                self.holdSession()
+            } else {
+                self.session?.invalidate()
+                self.session = nil
+                AppLog.log("keep-alive: no watch worn, background activity session released")
+            }
         }
     }
     /// Sleep mode (0.8.45): stop the location session so iOS can suspend the app, or start it again. Any thread.

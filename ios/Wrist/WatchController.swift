@@ -298,6 +298,13 @@ final class WatchController: NSObject, ObservableObject, WatchLinkDelegate {
                 || u.service.firmwarePushBusy() || liveWorkout((try? u.service.snapshot())?.activeWorkout) != nil
         }
         // On the charger there is no battery to save: stay awake (nights keep their minute-by-minute data).
+        // 0.8.48: the background activity session only while a watch is on the wrist (heart rate in the last 45 min).
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let worn = units.values.contains { u in
+            guard let hr = (try? u.service.snapshot())?.latestHr else { return false }
+            return nowMs - hr.atMs < 45 * 60_000
+        }
+        KeepAlive.shared.setSessionWanted(worn || live)
         let asleep = sleep && !live && !charging
         if asleep != sleeping { AppLog.log("sleep mode: \(asleep ? "asleep between watch wakes" : sleep ? "awake (live or charging)" : "off")") }
         sleeping = asleep
